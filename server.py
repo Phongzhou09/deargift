@@ -1578,6 +1578,7 @@ class DearGiftHandler(http.server.SimpleHTTPRequestHandler):
             self.headers.get('Secure-Token', ''),
             self.headers.get('X-Secrete-Key', ''),
             self.headers.get('X-Pay2S-Token', ''),
+            self.headers.get('X-API-Key', ''),
         ]
         auth_h = self.headers.get('Authorization', '').strip()
         if auth_h.lower().startswith(('bearer ', 'apikey ')):
@@ -1855,6 +1856,16 @@ class DearGiftHandler(http.server.SimpleHTTPRequestHandler):
                 elif body_str:
                     parsed_form = urllib.parse.parse_qs(body_str, keep_blank_values=True)
                     data = {k: v[0] if len(v) == 1 else v for k, v in parsed_form.items()}
+
+            if isinstance(data, dict) and data.get('test') is True:
+                self.send_json_response({
+                    "error": 0,
+                    "success": True,
+                    "test": True,
+                    "message": "Pay2S test webhook received successfully",
+                    "matched": []
+                })
+                return
 
             matched_codes = self._process_bank_webhook_payload(data)
 
