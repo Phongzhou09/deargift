@@ -648,7 +648,7 @@ _NO_STORE_PREFIXES = (
     '/gift.php', '/gift/', '/v3/', '/templates/_v3/live', '/vuon/',
     '/api/me', '/api/login', '/api/register', '/api/logout', '/api/user/',
     '/api/stats', '/api/gifts', '/api/my-', '/api/auth/', '/api/admin/',
-    '/api/settings', '/api/gift/', '/api/webhook/', '/api/payment/', '/api/dlove/', '/api_submit', '/api_csrf'
+    '/api/settings', '/api/gift/', '/api/webhook/', '/api/pay2s/', '/api/payment/', '/api/dlove/', '/api_submit', '/api_csrf'
 )
 
 def _is_no_store_path(path_str):
@@ -739,6 +739,7 @@ _SENSITIVE_CORS_PREFIXES = (
     '/api/me', '/api/my-', '/api/gifts', '/api/admin', '/api/settings',
     '/api/user', '/api/login', '/api/register', '/api/logout', '/api/auth',
     '/settings', '/auth_google', '/api/payment', '/api/webhook', '/webhook',
+    '/api/pay2s', '/pay2s',
     '/api/dlove/orders', '/api/dlove/configs', '/api/dlove/uploads',
     '/api/dlove/websites', '/api/dlove/payments', '/api/dlove/auth',
 )
@@ -1320,6 +1321,25 @@ class DearGiftHandler(http.server.SimpleHTTPRequestHandler):
                 self.send_json_response({"status": "pending", "paid": False})
             return
 
+        # Pay2S Webhook Health Check (GET/HEAD reachability check — read-only, no state changes)
+        if path.rstrip('/') in [
+            '/api/pay2s/webhook', '/api/webhook/pay2s', '/webhook/pay2s',
+            '/pay2s/webhook', '/pay2s/webhook.php', '/pay2s_webhook.php',
+        ]:
+            settings = get_settings()
+            has_tok = bool(
+                (settings.get('pay2s_webhook_token') or '').strip()
+                or (os.environ.get('PAY2S_WEBHOOK_TOKEN') or '').strip()
+            )
+            self.send_json_response({
+                "status": "ok",
+                "success": True,
+                "webhook": "pay2s",
+                "configured": has_tok,
+                "message": "DearGift Pay2S Webhook endpoint is ready",
+            })
+            return
+
         # Bank Webhook via GET (STRICTLY requires admin or configured webhook secret header)
         if path in ['/api/webhook/bank', '/webhook_bank.php']:
             if not self._verify_webhook_request():
@@ -1364,8 +1384,24 @@ class DearGiftHandler(http.server.SimpleHTTPRequestHandler):
 
         if path == '/api/settings':
             settings = get_settings()
-            safe_settings = {k: v for k, v in settings.items() if k != 'admin_password'}
+            secret_keys = {'admin_password', 'pay2s_webhook_token', 'pay2s_secret_key'}
+            safe_settings = {k: v for k, v in settings.items() if k not in secret_keys}
+            safe_settings['pay2s_configured'] = bool(
+                (settings.get('pay2s_webhook_token') or '').strip()
+                or (os.environ.get('PAY2S_WEBHOOK_TOKEN') or '').strip()
+            )
             self.send_json_response(safe_settings)
+            return
+
+        if path == '/api/admin/settings':
+            if not verify_admin_request(self):
+                self.send_json_response({"status": "error", "message": "Yêu cầu quyền quản trị viên!"}, status=403)
+                return
+            settings = get_settings()
+            out_settings = {k: v for k, v in settings.items() if k != 'admin_password'}
+            out_settings['env_pay2s_token_set'] = bool((os.environ.get('PAY2S_WEBHOOK_TOKEN') or '').strip())
+            out_settings['default_webhook_secret'] = _get_webhook_secret()
+            self.send_json_response({"status": "success", "settings": out_settings})
             return
 
         # API: /api/me (Customer Profile)
@@ -1514,24 +1550,185 @@ class DearGiftHandler(http.server.SimpleHTTPRequestHandler):
     def do_HEAD(self):
         return self.do_GET()
 
-    def _verify_webhook_request(self) -> bool:
+    def _get_accepted_webhook_secrets(self) -> list:
+        settings = get_settings()
+        raw_vals = [
+            os.environ.get('PAY2S_WEBHOOK_TOKEN', ''),
+            os.environ.get('PAY2S_SECRET_KEY', ''),
+            settings.get('pay2s_webhook_token', ''),
+            settings.get('pay2s_secret_key', ''),
+            _get_webhook_secret(),
+        ]
+        secrets_list = []
+        for val in raw_vals:
+            s = str(val or '').strip()
+            if s and s not in secrets_list:
+                secrets_list.append(s)
+        return secrets_list
+
+    def _verify_webhook_request(self, raw_body: bytes = b'', query: dict = None) -> bool:
         if verify_admin_request(self):
             return True
-        expected = _get_webhook_secret()
-        if not expected:
+        secrets_list = self._get_accepted_webhook_secrets()
+        if not secrets_list:
             return False
+
         candidates = [
             self.headers.get('X-Webhook-Secret', ''),
             self.headers.get('Secure-Token', ''),
             self.headers.get('X-Secrete-Key', ''),
+            self.headers.get('X-Pay2S-Token', ''),
         ]
         auth_h = self.headers.get('Authorization', '').strip()
         if auth_h.lower().startswith(('bearer ', 'apikey ')):
             candidates.append(auth_h.split(' ', 1)[1].strip())
+        if isinstance(query, dict):
+            q_tok = (query.get('token') or [''])[0]
+            if q_tok:
+                candidates.append(q_tok)
+
         for cand in candidates:
-            if cand and hmac.compare_digest(cand.strip(), expected):
-                return True
+            c_clean = str(cand or '').strip()
+            if not c_clean:
+                continue
+            for exp in secrets_list:
+                if hmac.compare_digest(c_clean, exp):
+                    return True
+
+        # Support Pay2S HMAC-SHA256 signature header (X-Pay2S-Signature: v1=<hex>)
+        sig_hdr = (self.headers.get('X-Pay2S-Signature') or '').strip()
+        if sig_hdr and raw_body:
+            ts_hdr = (self.headers.get('X-Pay2S-Timestamp') or '').strip()
+            ev_hdr = (self.headers.get('X-Pay2S-Event-Id') or '').strip()
+            sig_clean = sig_hdr[3:] if sig_hdr.startswith('v1=') else sig_hdr
+            payload_variants = [raw_body]
+            if ts_hdr and ev_hdr:
+                payload_variants.append(f"{ts_hdr}.{ev_hdr}.".encode('utf-8') + raw_body)
+            elif ts_hdr:
+                payload_variants.append(f"{ts_hdr}.".encode('utf-8') + raw_body)
+            for exp in secrets_list:
+                for p_bytes in payload_variants:
+                    digest = hmac.new(exp.encode('utf-8'), p_bytes, hashlib.sha256).hexdigest()
+                    if hmac.compare_digest(sig_clean.lower(), digest.lower()):
+                        return True
+
         return False
+
+    def _process_bank_webhook_payload(self, data) -> list:
+        matched_codes = []
+        if isinstance(data, dict) and isinstance(data.get('transactions'), list):
+            # Pay2S Webhook format: {"transactions": [{"id": ..., "gateway": ..., "content": ..., "transferType": "IN", "transferAmount": 50000}]}
+            for tx in data.get('transactions', []):
+                if not isinstance(tx, dict):
+                    continue
+                t_type = str(tx.get('transferType') or tx.get('type') or 'IN').strip().upper()
+                if t_type == 'OUT':
+                    continue
+                desc = str(tx.get('content') or tx.get('description') or tx.get('addInfo') or '').strip()
+                try:
+                    raw_amt = tx.get('transferAmount') if tx.get('transferAmount') is not None else tx.get('amount')
+                    rec_amt = int(float(raw_amt or 0))
+                except (ValueError, TypeError):
+                    rec_amt = 0
+                if rec_amt <= 0 or not desc:
+                    continue
+                tx_id = str(tx.get('id') or tx.get('transactionNumber') or '').strip()
+                tx_ref = f"pay2s:{tx_id}" if tx_id else ""
+                matched_codes.extend(
+                    db.match_and_activate_from_text(
+                        desc,
+                        gateway='pay2s',
+                        raw_payload=tx,
+                        paid_amount=rec_amt,
+                        transaction_ref=tx_ref,
+                    )
+                )
+        elif isinstance(data, dict) and ('resultCode' in data) and ('orderId' in data or 'transId' in data):
+            # Pay2S IPN V2 format
+            if str(data.get('resultCode')).strip() == '0':
+                order_id = str(data.get('orderId') or '').strip()
+                order_info = str(data.get('orderInfo') or '').strip()
+                extra = str(data.get('extraData') or '').strip()
+                combined = " ".join(p for p in (order_id, order_info, extra) if p)
+                try:
+                    rec_amt = int(float(data.get('amount') or 0))
+                except (ValueError, TypeError):
+                    rec_amt = 0
+                trans_id = str(data.get('transId') or data.get('requestId') or '').strip()
+                tx_ref = f"pay2s:{trans_id}" if trans_id else ""
+                if rec_amt > 0 and combined:
+                    matched_codes.extend(
+                        db.match_and_activate_from_text(
+                            combined,
+                            explicit_code=order_id,
+                            gateway='pay2s',
+                            raw_payload=data,
+                            paid_amount=rec_amt,
+                            transaction_ref=tx_ref,
+                        )
+                    )
+        elif isinstance(data, dict) and isinstance(data.get('data'), list):
+            # Casso array payload: {"error": 0, "data": [{"description": "...", "amount": 50000}]}
+            for rec in data.get('data', []):
+                if not isinstance(rec, dict):
+                    continue
+                desc = str(rec.get('description') or rec.get('content') or '').upper()
+                try:
+                    rec_amt = int(float(rec.get('amount') or rec.get('transferAmount') or 0))
+                except (ValueError, TypeError):
+                    rec_amt = 0
+                if rec_amt <= 0:
+                    continue
+                tx_id = str(rec.get('id') or rec.get('tid') or '').strip()
+                matched_codes.extend(
+                    db.match_and_activate_from_text(
+                        desc,
+                        gateway='webhook',
+                        raw_payload=rec,
+                        paid_amount=rec_amt,
+                        transaction_ref=tx_id,
+                    )
+                )
+        elif isinstance(data, dict) and ('transferAmount' in data or 'transferType' in data):
+            # Single Pay2S/SePay transaction object
+            t_type = str(data.get('transferType') or 'IN').strip().upper()
+            if t_type != 'OUT':
+                desc = str(data.get('content') or data.get('description') or data.get('code') or '').strip()
+                try:
+                    raw_amt = data.get('transferAmount') if data.get('transferAmount') is not None else data.get('amount')
+                    rec_amt = int(float(raw_amt or 0))
+                except (ValueError, TypeError):
+                    rec_amt = 0
+                tx_id = str(data.get('id') or data.get('transactionNumber') or '').strip()
+                tx_ref = f"pay2s:{tx_id}" if tx_id else ""
+                if rec_amt > 0 and desc:
+                    matched_codes.extend(
+                        db.match_and_activate_from_text(
+                            desc,
+                            explicit_code=str(data.get('code') or data.get('share_code') or '').strip().upper(),
+                            gateway='pay2s',
+                            raw_payload=data,
+                            paid_amount=rec_amt,
+                            transaction_ref=tx_ref,
+                        )
+                    )
+        else:
+            raw_text = json.dumps(data, ensure_ascii=False).upper() if isinstance(data, (dict, list)) else str(data).upper()
+            explicit_code = str(data.get('code') or data.get('share_code') or '').strip().upper() if isinstance(data, dict) else ''
+            paid_amt = None
+            if isinstance(data, dict) and 'amount' in data and data.get('amount') is not None:
+                try:
+                    paid_amt = int(float(data.get('amount')))
+                except (ValueError, TypeError):
+                    paid_amt = 0
+            matched_codes = db.match_and_activate_from_text(
+                raw_text,
+                explicit_code=explicit_code,
+                gateway='webhook',
+                raw_payload=data,
+                paid_amount=paid_amt,
+            )
+        return matched_codes
 
     def _user_owns_gift(self, user, gift) -> bool:
         if verify_admin_request(self):
@@ -1619,48 +1816,47 @@ class DearGiftHandler(http.server.SimpleHTTPRequestHandler):
             data = self.read_request_data(max_bytes=2 * 1024 * 1024)
             return self.serve_live_preview(data)
 
-        # Bank Webhook for Auto Payment Approval (STRICTLY requires verified secret + amount check)
-        casso_paths = [
+        # Pay2S & Bank Webhook for Auto Payment Approval (STRICTLY requires verified secret + amount check)
+        webhook_paths = [
+            '/api/pay2s/webhook', '/api/webhook/pay2s', '/webhook/pay2s',
+            '/pay2s/webhook', '/pay2s/webhook.php', '/pay2s_webhook.php', '/pay2s',
             '/api/webhook/bank', '/api/payment/webhook', '/webhook_bank.php',
             '/api/casso/webhook', '/api/seapay/webhook', '/casso/webhook',
             '/webhook/casso', '/webhook', '/api/webhook', '/webhook.php',
             '/casso', '/casso.php', '/api/casso', '/api/casso.php',
             '/casso-webhook', '/casso_webhook', '/casso_webhook.php'
         ]
-        if path.rstrip('/') in [p.rstrip('/') for p in casso_paths]:
-            if not self._verify_webhook_request():
+        if path.rstrip('/') in [p.rstrip('/') for p in webhook_paths]:
+            try:
+                content_len = int(self.headers.get('Content-Length', '0') or 0)
+            except (ValueError, TypeError):
+                content_len = 0
+            if content_len < 0 or content_len > 256 * 1024:
+                self.send_json_response({"error": 413, "success": False, "message": "Payload too large"}, status=413)
+                return
+            raw_body = self.rfile.read(content_len) if content_len > 0 else b''
+            if not self._verify_webhook_request(raw_body=raw_body, query=query):
                 self.send_json_response({
                     "error": 403,
                     "success": False,
-                    "message": "Forbidden: invalid webhook secret"
+                    "message": "Forbidden: invalid webhook token"
                 }, status=403)
                 return
-            data = self.read_request_data(max_bytes=256 * 1024, allow_list=True)
-            matched_codes = []
-            # Support Casso array payload: {"error": 0, "data": [{"description": "...", "amount": 50000}]}
-            records = data.get('data') if isinstance(data, dict) and isinstance(data.get('data'), list) else None
-            if records is not None:
-                for rec in records:
-                    if not isinstance(rec, dict):
-                        continue
-                    desc = str(rec.get('description') or '').upper()
+
+            data = {}
+            if raw_body:
+                body_str = raw_body.decode('utf-8', errors='replace').strip()
+                if body_str.startswith('{') or body_str.startswith('['):
                     try:
-                        rec_amt = int(float(rec.get('amount') or 0))
-                    except (ValueError, TypeError):
-                        rec_amt = 0
-                    if rec_amt <= 0:
-                        continue
-                    matched_codes.extend(db.match_and_activate_from_text(desc, gateway='webhook', raw_payload=rec, paid_amount=rec_amt))
-            else:
-                raw_text = json.dumps(data, ensure_ascii=False).upper() if isinstance(data, (dict, list)) else str(data).upper()
-                explicit_code = str(data.get('code') or data.get('share_code') or '').strip().upper() if isinstance(data, dict) else ''
-                paid_amt = None
-                if isinstance(data, dict) and 'amount' in data and data.get('amount') is not None:
-                    try:
-                        paid_amt = int(float(data.get('amount')))
-                    except (ValueError, TypeError):
-                        paid_amt = 0
-                matched_codes = db.match_and_activate_from_text(raw_text, explicit_code=explicit_code, gateway='webhook', raw_payload=data, paid_amount=paid_amt)
+                        data = json.loads(body_str)
+                    except Exception:
+                        self.send_json_response({"error": 400, "success": False, "message": "Invalid JSON payload"}, status=400)
+                        return
+                elif body_str:
+                    parsed_form = urllib.parse.parse_qs(body_str, keep_blank_values=True)
+                    data = {k: v[0] if len(v) == 1 else v for k, v in parsed_form.items()}
+
+            matched_codes = self._process_bank_webhook_payload(data)
 
             if matched_codes:
                 self.send_json_response({
@@ -2323,8 +2519,57 @@ class DearGiftHandler(http.server.SimpleHTTPRequestHandler):
                 except (ValueError, TypeError):
                     self.send_json_response({"status": "error", "message": "Số tiền mặc định không hợp lệ!"}, status=400)
                     return
+            if 'pay2s_webhook_token' in data and isinstance(data['pay2s_webhook_token'], str):
+                settings['pay2s_webhook_token'] = data['pay2s_webhook_token'].strip()[:256]
+            if 'pay2s_secret_key' in data and isinstance(data['pay2s_secret_key'], str):
+                settings['pay2s_secret_key'] = data['pay2s_secret_key'].strip()[:256]
+            if 'pay2s_partner_code' in data and isinstance(data['pay2s_partner_code'], str):
+                settings['pay2s_partner_code'] = db.sanitize_text(data['pay2s_partner_code'], max_len=64)
+            if 'pay2s_enabled' in data:
+                settings['pay2s_enabled'] = bool(data['pay2s_enabled'])
             save_settings(settings)
-            self.send_json_response({"status": "success", "message": "Đã cập nhật cấu hình thanh toán thành công!"})
+            self.send_json_response({"status": "success", "message": "Đã cập nhật cấu hình thanh toán & Pay2S thành công!"})
+            return
+
+        # 14b. API: Admin Test Pay2S Webhook
+        if path == '/api/admin/pay2s/test':
+            if not verify_admin_request(self):
+                self.send_json_response({"status": "error", "message": "Yêu cầu quyền quản trị viên cao cấp!"}, status=403)
+                return
+            data = self.read_request_data(max_bytes=16384)
+            code = str(data.get('code') or '').strip().upper()
+            try:
+                amt = int(float(data.get('amount') or 0))
+            except (ValueError, TypeError):
+                amt = 0
+            if not code or amt <= 0:
+                self.send_json_response({"status": "error", "message": "Vui lòng nhập mã đơn và số tiền hợp lệ!"}, status=400)
+                return
+            sample_payload = {
+                "transactions": [
+                    {
+                        "id": f"TEST_{int(time.time())}",
+                        "gateway": settings.get('bank_code', 'MB') if (settings := get_settings()) else 'MB',
+                        "transactionDate": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+                        "transactionNumber": f"TEST{int(time.time()) % 100000}",
+                        "accountNumber": settings.get('account_number', ''),
+                        "content": f"DEAR {code}",
+                        "transferType": "IN",
+                        "transferAmount": amt,
+                        "checksum": "admin_test",
+                    }
+                ]
+            }
+            matched = self._process_bank_webhook_payload(sample_payload)
+            self.send_json_response({
+                "status": "success",
+                "matched": matched,
+                "message": (
+                    f"Đã kích hoạt thành công đơn quà: {', '.join(matched)}"
+                    if matched else
+                    "Webhook hoạt động bình thường nhưng không tìm thấy đơn quà chờ thanh toán khớp mã/số tiền."
+                ),
+            })
             return
 
         # 15. API: Admin Change Password (No Hardcoded Backdoor Fallback)

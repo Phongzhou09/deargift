@@ -412,6 +412,65 @@
           </div>
         </div>
       </div>
+
+      <!-- Pay2S Webhook Integration Card -->
+      <div class="form-card" style="max-width: 100%; margin-top: 24px;">
+        <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:12px; margin-bottom:14px;">
+          <div>
+            <h3 style="font-size:16px; font-weight:800; color:var(--text-dark); margin:0;">⚡ Liên Kết Webhook Pay2S (Tự Động Xác Nhận Thanh Toán)</h3>
+            <p style="font-size:12.5px; color:var(--text-muted); margin:4px 0 0;">
+              Khi khách chuyển khoản qua VietQR, Pay2S sẽ gửi thông báo ngay lập tức về Webhook URL để tự động mở khóa quà.
+            </p>
+          </div>
+          <span id="pay2sStatusBadge" style="padding:6px 12px; border-radius:999px; font-size:12px; font-weight:700; background:#fff7e6; color:#b45309; border:1px solid #fde3a7;">
+            Chưa nhập Token Pay2S
+          </span>
+        </div>
+
+        <div class="form-group">
+          <label class="form-label">URL Webhook nhận thông báo từ Pay2S (Dán vào my.pay2s.vn)</label>
+          <div style="display:flex; gap:8px;">
+            <input type="text" id="pay2sWebhookUrl" class="form-input" readonly value="https://phongzhou.up.railway.app/api/pay2s/webhook" style="background:#f8fafc; font-family:monospace; font-size:13px;">
+            <button type="button" onclick="copyTextValue('pay2sWebhookUrl')" class="btn-primary" style="border-radius:12px; padding:0 16px; white-space:nowrap;">
+              Sao chép URL
+            </button>
+          </div>
+        </div>
+
+        <form onsubmit="handleSavePay2sSettings(event)">
+          <div style="display:grid; grid-template-columns:1fr 1fr; gap:16px;">
+            <div class="form-group">
+              <label class="form-label">Pay2S Webhook Token (Bearer Token)</label>
+              <input type="text" id="setPay2sToken" class="form-input" placeholder="Dán Token lấy từ mục Webhook trên my.pay2s.vn...">
+              <div style="font-size:11.5px; color:var(--text-muted); margin-top:4px;">
+                Vào <b>my.pay2s.vn &rarr; Webhook &rarr; Biểu tượng chìa khóa</b> để sao chép Token dán vào đây.
+              </div>
+            </div>
+            <div class="form-group">
+              <label class="form-label">Pay2S Secret Key (Tùy chọn cho IPN V2 / HMAC)</label>
+              <input type="password" id="setPay2sSecretKey" class="form-input" placeholder="Bỏ trống nếu chỉ dùng Webhook biến động số dư">
+            </div>
+          </div>
+
+          <div style="display:flex; flex-wrap:wrap; gap:12px; align-items:center; margin-top:8px;">
+            <button type="submit" class="btn-primary" style="border-radius: 12px; padding: 12px 24px;">
+              <i data-lucide="save" style="width: 16px; height: 16px;"></i>
+              <span>Lưu Cấu Hình Pay2S</span>
+            </button>
+          </div>
+        </form>
+
+        <div style="margin-top:18px; padding-top:16px; border-top:1px dashed var(--border);">
+          <div style="font-size:13px; font-weight:700; color:var(--text-dark); margin-bottom:8px;">🧪 Kiểm tra nhanh Webhook Pay2S</div>
+          <div style="display:flex; flex-wrap:wrap; gap:8px; align-items:center;">
+            <input type="text" id="testPay2sCode" class="form-input" placeholder="Mã đơn quà (VD: 7FC3BDF0)" style="max-width:220px;">
+            <input type="number" id="testPay2sAmount" class="form-input" placeholder="Số tiền (VD: 20000)" style="max-width:180px;">
+            <button type="button" onclick="testPay2sWebhook()" class="btn-sm-action" style="padding:10px 16px; font-size:13px; font-weight:700;">
+              Chạy thử Webhook Pay2S
+            </button>
+          </div>
+        </div>
+      </div>
     </section>
 
     <!-- ── TAB 3: Đổi Mật Khẩu Admin ── -->
@@ -696,15 +755,58 @@
         renderTemplatesTable();
       }
 
-      // 1. Load Settings
+      // 1. Load Settings (use authenticated admin endpoint first so Pay2S config loads cleanly)
       try {
-        const setRes = await fetch(API_BASE + '/api/settings');
-        siteSettings = await setRes.json();
+        let loadedSettings = null;
+        const tok = getAdminToken();
+        if (tok) {
+          const admRes = await fetch(API_BASE + '/api/admin/settings', {
+            headers: { 'Authorization': 'Bearer ' + tok }
+          });
+          if (admRes.ok) {
+            const admJson = await admRes.json();
+            if (admJson && admJson.settings) loadedSettings = admJson.settings;
+          }
+        }
+        if (!loadedSettings) {
+          const setRes = await fetch(API_BASE + '/api/settings');
+          loadedSettings = await setRes.json();
+        }
+        siteSettings = loadedSettings || {};
         document.getElementById('setBankCode').value = siteSettings.bank_code || 'MB';
         document.getElementById('setAccountNumber').value = siteSettings.account_number || '2006999988836';
         document.getElementById('setAccountName').value = siteSettings.account_name || 'NGUYEN VAN PHONG';
         document.getElementById('setPriceAmount').value = siteSettings.price_amount || 20000;
-        
+
+        const originUrl = (window.location.protocol === 'http:' || window.location.protocol === 'https:')
+          ? window.location.origin
+          : 'https://phongzhou.up.railway.app';
+        const whInput = document.getElementById('pay2sWebhookUrl');
+        if (whInput) whInput.value = originUrl + '/api/pay2s/webhook';
+        const tokInput = document.getElementById('setPay2sToken');
+        if (tokInput && typeof siteSettings.pay2s_webhook_token === 'string') {
+          tokInput.value = siteSettings.pay2s_webhook_token;
+        }
+        const secInput = document.getElementById('setPay2sSecretKey');
+        if (secInput && typeof siteSettings.pay2s_secret_key === 'string') {
+          secInput.value = siteSettings.pay2s_secret_key;
+        }
+        const badge = document.getElementById('pay2sStatusBadge');
+        if (badge) {
+          const isReady = Boolean((siteSettings.pay2s_webhook_token || '').trim() || siteSettings.env_pay2s_token_set || siteSettings.pay2s_configured);
+          if (isReady) {
+            badge.textContent = '✅ Đã cấu hình Token Pay2S';
+            badge.style.background = '#dcfce7';
+            badge.style.color = '#166534';
+            badge.style.borderColor = '#bbf7d0';
+          } else {
+            badge.textContent = '⚠️ Chưa nhập Token Pay2S';
+            badge.style.background = '#fff7e6';
+            badge.style.color = '#b45309';
+            badge.style.borderColor = '#fde3a7';
+          }
+        }
+
         document.getElementById('statBankCode').innerText = siteSettings.bank_code || 'MBBank';
         document.getElementById('statPriceAmount').innerText = (siteSettings.price_amount || 20000).toLocaleString() + 'đ';
         updateQrPreview();
@@ -931,6 +1033,71 @@
         }
       } catch (err) {
         alert('Lỗi kết nối lưu cấu hình.');
+      }
+    }
+
+    function copyTextValue(inputId) {
+      const el = document.getElementById(inputId);
+      if (!el) return;
+      navigator.clipboard.writeText(el.value).then(() => {
+        alert('Đã sao chép: ' + el.value);
+      }).catch(() => {
+        el.select();
+        document.execCommand('copy');
+        alert('Đã sao chép: ' + el.value);
+      });
+    }
+
+    async function handleSavePay2sSettings(e) {
+      e.preventDefault();
+      const tokenVal = (document.getElementById('setPay2sToken').value || '').trim();
+      const secretVal = (document.getElementById('setPay2sSecretKey').value || '').trim();
+      try {
+        const res = await fetch(API_BASE + '/api/admin/settings', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'Authorization': 'Bearer ' + getAdminToken()
+          },
+          body: JSON.stringify({
+            pay2s_webhook_token: tokenVal,
+            pay2s_secret_key: secretVal,
+            pay2s_enabled: true
+          })
+        });
+        const data = await res.json();
+        if (data.status === 'success') {
+          alert('Đã lưu cấu hình Pay2S Webhook thành công!');
+          loadAdminData();
+        } else {
+          alert('Lỗi: ' + (data.message || 'Không thể lưu'));
+        }
+      } catch (err) {
+        alert('Lỗi kết nối lưu cấu hình Pay2S.');
+      }
+    }
+
+    async function testPay2sWebhook() {
+      const code = (document.getElementById('testPay2sCode').value || '').trim();
+      const amount = parseInt(document.getElementById('testPay2sAmount').value) || 0;
+      if (!code || amount <= 0) {
+        alert('Vui lòng nhập mã đơn quà và số tiền hợp lệ để thử nghiệm!');
+        return;
+      }
+      try {
+        const res = await fetch(API_BASE + '/api/admin/pay2s/test', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'Authorization': 'Bearer ' + getAdminToken()
+          },
+          body: JSON.stringify({ code: code, amount: amount })
+        });
+        const data = await res.json();
+        alert(data.message || JSON.stringify(data));
+        if (data.matched && data.matched.length > 0) loadAdminOrders();
+      } catch (err) {
+        alert('Lỗi gọi API test Pay2S.');
       }
     }
 

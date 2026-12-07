@@ -228,6 +228,10 @@ DEFAULT_SETTINGS: Dict[str, Any] = {
     "qr_image_url": "https://img.vietqr.io/image/MB-2006999988836-compact2.png",
     "admin_password": "Phongzhouok",
     "stats_base_gifts": 1000,
+    "pay2s_webhook_token": "",
+    "pay2s_secret_key": "",
+    "pay2s_partner_code": "",
+    "pay2s_enabled": True,
 }
 
 
@@ -1006,16 +1010,41 @@ def activate_gift(
         return _gift_row_to_dict(updated)
 
 
+def has_payment_transaction_ref(transaction_ref: str, gateway: str = "") -> bool:
+    """Check if an external transaction_ref (for idempotency) was already recorded."""
+    init_db()
+    ref = str(transaction_ref or "").strip()
+    if not ref:
+        return False
+    with get_connection() as db_sess:
+        if gateway:
+            row = db_sess.execute(
+                "SELECT 1 FROM payment_transactions WHERE transaction_ref = ? AND gateway = ? LIMIT 1",
+                (ref, str(gateway)),
+            ).fetchone()
+        else:
+            row = db_sess.execute(
+                "SELECT 1 FROM payment_transactions WHERE transaction_ref = ? LIMIT 1",
+                (ref,),
+            ).fetchone()
+        return row is not None
+
+
 def match_and_activate_from_text(
     text: str, explicit_code: str = "", gateway: str = "webhook", raw_payload: Any = None,
-    paid_amount: Optional[int] = None,
+    paid_amount: Optional[int] = None, transaction_ref: str = "",
 ) -> List[str]:
     """Match pending/unpaid gifts against bank transfer description and verify amount."""
     init_db()
     upper_text = str(text or "").upper()
+    compact_text = re.sub(r"[^A-Z0-9]", "", upper_text)
     explicit = str(explicit_code or "").strip().upper()
+    tx_ref = str(transaction_ref or "").strip()
     now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
     matched_codes: List[str] = []
+
+    if tx_ref and has_payment_transaction_ref(tx_ref, gateway=gateway):
+        return []
 
     with get_connection() as db_sess:
         rows = db_sess.execute("SELECT * FROM gifts").fetchall()
@@ -1023,10 +1052,16 @@ def match_and_activate_from_text(
             code = str(_val(r, "share_code") or "").upper()
             if not code:
                 continue
+            t_content = str(_val(r, "transfer_content") or f"DEAR {code}").upper()
+            compact_t_content = re.sub(r"[^A-Z0-9]", "", t_content)
             is_match = False
             if explicit and explicit == code:
                 is_match = True
             elif re.search(rf"(?<![A-Z0-9]){re.escape(code)}(?![A-Z0-9])", upper_text):
+                is_match = True
+            elif compact_t_content and compact_t_content in compact_text:
+                is_match = True
+            elif f"DEAR{code}" in compact_text:
                 is_match = True
 
             if is_match:
@@ -1049,7 +1084,7 @@ def match_and_activate_from_text(
                             _val(r, "share_code"),
                             int(paid_amount) if paid_amount is not None else required_amt,
                             gateway,
-                            code,
+                            tx_ref or code,
                             json.dumps(raw_payload or {}, ensure_ascii=False),
                             now_str,
                         ),
