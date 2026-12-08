@@ -374,7 +374,8 @@ PROTECTED_SYSTEM_FILES = {
 
 def is_protected_system_file(path_str):
     raw_path = str(path_str or '')
-    if '\x00' in raw_path or '..' in urllib.parse.unquote(raw_path):
+    unquoted = urllib.parse.unquote(raw_path).split('?')[0].replace('\\', '/')
+    if '\x00' in raw_path or '..' in unquoted.split('/'):
         return True
     clean = raw_path.strip('/').split('?')[0].lower()
     # Block Git internals, backend code, database files, tests and config files unconditionally
