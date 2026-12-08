@@ -826,6 +826,10 @@ class DearGiftHandler(http.server.SimpleHTTPRequestHandler):
                 return True
         return False
 
+    def send_response(self, code, message=None):
+        self._last_status_code = code
+        super().send_response(code, message)
+
     def end_headers(self):
         p_clean = (self.path or '/').lower().split('?', 1)[0]
         cors_orig = self._allowed_cors_origin(p_clean)
@@ -856,7 +860,9 @@ class DearGiftHandler(http.server.SimpleHTTPRequestHandler):
             self.send_header('X-Robots-Tag', 'noindex, nofollow, noarchive')
 
         if not self._cache_control_sent:
-            if _is_no_store_path(p_clean):
+            if getattr(self, '_last_status_code', 200) >= 400:
+                self.send_header('Cache-Control', 'no-store, no-cache, must-revalidate')
+            elif _is_no_store_path(p_clean):
                 self.send_header('Cache-Control', 'no-store, no-cache, must-revalidate, private')
             elif p_clean.startswith('/api/'):
                 self.send_header('Cache-Control', 'public, max-age=300, must-revalidate')
