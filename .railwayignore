@@ -1,0 +1,21 @@
+# Exclude non-runtime files from Railway build image to save disk, RAM, and build time
+.git/
+.github/
+.gemini/
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+tests/
+scratch/
+js_src_backup/
+_scripts_archive/
+*.exe
+*.zip
+*.log
+*.db
+*.db-wal
+*.db-shm
+crawled_templates_raw.html
+.env
+.env.*
