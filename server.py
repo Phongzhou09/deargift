@@ -1521,9 +1521,26 @@ class DearGiftHandler(http.server.SimpleHTTPRequestHandler):
             return self.serve_custom_gift(uid, slug=slug)
 
         # Route Trung Thu Đèn Ông Sao app assets when bridge rewrites pathname to '/'
+        if path.startswith('/lovegift-postbox/'):
+            rel_sub = path.lstrip('/')
+            cand = os.path.join(DIRECTORY, 'templates', 'trung-thu-den-ong-sao', 'app', rel_sub)
+            if not os.path.isfile(cand):
+                # Fallback .lowres.webp or missing palette variants to pink sprite so canvas drawImage never throws InvalidStateError
+                base_name = os.path.basename(rel_sub).replace('.lowres.webp', '.webp')
+                fb_pink = os.path.join(DIRECTORY, 'templates', 'trung-thu-den-ong-sao', 'app', 'lovegift-postbox', 'pink', base_name)
+                if os.path.isfile(fb_pink):
+                    self.path = '/templates/trung-thu-den-ong-sao/app/lovegift-postbox/pink/' + base_name
+                    return super().do_GET()
+                fb_default = os.path.join(DIRECTORY, 'templates', 'trung-thu-den-ong-sao', 'app', 'lovegift-postbox', 'pink', 'bloom-pale-pink-lily-head-lg-01.webp')
+                if os.path.isfile(fb_default):
+                    self.path = '/templates/trung-thu-den-ong-sao/app/lovegift-postbox/pink/bloom-pale-pink-lily-head-lg-01.webp'
+                    return super().do_GET()
+            self.path = '/templates/trung-thu-den-ong-sao/app' + path
+            return super().do_GET()
+
         if path.startswith((
             '/_next/', '/people/', '/images/khung/', '/images/bears/',
-            '/images/items/', '/images/star/', '/lovegift-postbox/'
+            '/images/items/', '/images/star/'
         )) or path == '/giftto-bridge.js':
             self.path = '/templates/trung-thu-den-ong-sao/app' + path
             return super().do_GET()
