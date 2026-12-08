@@ -1519,18 +1519,20 @@ class DearGiftHandler(http.server.SimpleHTTPRequestHandler):
             slug = parts[0] if (len(parts) >= 2 and parts[-1] in ['gift.php', 'gift', 'view-gift.php']) else None
             return self.serve_custom_gift(uid, slug=slug)
 
-        # Route /_next/ to templates/trung-thu-den-ong-sao/app/_next/
-        if path.startswith('/_next/'):
+        # Route Trung Thu Đèn Ông Sao app assets when bridge rewrites pathname to '/'
+        if path.startswith((
+            '/_next/', '/people/', '/images/khung/', '/images/bears/',
+            '/images/items/', '/images/star/', '/lovegift-postbox/'
+        )) or path == '/giftto-bridge.js':
             self.path = '/templates/trung-thu-den-ong-sao/app' + path
             return super().do_GET()
 
-        # Route /people/ and /images/khung/ for Trung Thu template
-        if path.startswith('/people/'):
-            self.path = '/templates/trung-thu-den-ong-sao/app' + path
-            return super().do_GET()
-        if path.startswith('/images/khung/'):
-            self.path = '/templates/trung-thu-den-ong-sao/app' + path
-            return super().do_GET()
+        if path.startswith('/fonts/'):
+            root_font = os.path.join(DIRECTORY, path.lstrip('/'))
+            app_font = os.path.join(DIRECTORY, 'templates', 'trung-thu-den-ong-sao', 'app', path.lstrip('/'))
+            if not os.path.isfile(root_font) and os.path.isfile(app_font):
+                self.path = '/templates/trung-thu-den-ong-sao/app' + path
+                return super().do_GET()
 
         # Fix double gift path like /gift/gift/gift.js -> /gift/gift.js
         if '/gift/gift/' in path:
@@ -4070,6 +4072,14 @@ setInterval(pollStatus, 2500);
                             cfg.passcode = {json.dumps(passcode)};
                         }}
                     }}
+                    if (window.__GIFTTO_APP.settings) {{
+                        var s = window.__GIFTTO_APP.settings;
+                        s.receiverName = {json.dumps(rec_name, ensure_ascii=False)};
+                        s.senderName = {json.dumps(let_sig, ensure_ascii=False)};
+                        if ({json.dumps(bool(let_content))}) {{
+                            s.letterMessage = {json.dumps(let_content, ensure_ascii=False)};
+                        }}
+                    }}
                     if (window.__GIFTTO_APP.cake) {{
                         var cake = window.__GIFTTO_APP.cake;
                         cake.day = {int(b_day)};
@@ -4088,7 +4098,10 @@ setInterval(pollStatus, 2500);
         }})();
         </script>
         """
-        content = content.replace('</body>', f'{override_js}</body>')
+        if '<iframe class="gift-app-frame"' in content:
+            content = content.replace('<iframe class="gift-app-frame"', f'{override_js}<iframe class="gift-app-frame"', 1)
+        else:
+            content = content.replace('</body>', f'{override_js}</body>')
 
         self.send_bytes_response(content)
 
