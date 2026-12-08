@@ -866,6 +866,9 @@ class DearGiftHandler(http.server.SimpleHTTPRequestHandler):
                 self.send_header('Cache-Control', 'no-store, no-cache, must-revalidate, private')
             elif p_clean.startswith('/api/'):
                 self.send_header('Cache-Control', 'public, max-age=300, must-revalidate')
+            elif '/lovegift-postbox/' in p_clean:
+                # Trung Thu flower/petal sprites keep stable filenames -> always revalidate (ETag/304), never 30-day immutable
+                self.send_header('Cache-Control', 'public, max-age=0, must-revalidate')
             elif any(p_clean.endswith(ext) for ext in ('.png', '.jpg', '.jpeg', '.webp', '.avif', '.gif', '.svg', '.ico', '.woff', '.woff2', '.ttf', '.otf', '.mp3', '.m4a', '.mp4', '.webm', '.wav', '.ogg')):
                 self.send_header('Cache-Control', 'public, max-age=2592000, immutable')
             elif any(p_clean.endswith(ext) for ext in ('.css', '.js')):
