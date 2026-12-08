@@ -14,17 +14,6 @@
         }
     } catch(e) {}
 
-    // Bust stale browser 404 cache on Next.js chunk scripts
-    try {
-        var origAppend = Node.prototype.appendChild;
-        Node.prototype.appendChild = function (el) {
-            if (el && el.tagName === 'SCRIPT' && el.src && el.src.indexOf('_next/static/chunks/') !== -1 && el.src.indexOf('?') === -1) {
-                el.src = el.src + '?v=20261208';
-            }
-            return origAppend.call(this, el);
-        };
-    } catch(e) {}
-
     var cfg = null;
     try {
         if (window.parent && window.parent !== window) cfg = window.parent.__GIFTTO_APP || null;
