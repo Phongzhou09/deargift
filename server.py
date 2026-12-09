@@ -372,6 +372,33 @@ PROTECTED_SYSTEM_FILES = {
     '.session_secret', '.webhook_secret'
 }
 
+def collect_v3_fields(data):
+    """Fold template scenario fields (JSON dict `v3` or flat form keys like `v3[message]`) into one sanitized dict."""
+    out = {}
+    if not isinstance(data, dict):
+        return out
+    base = data.get('v3')
+    if isinstance(base, dict):
+        for k, v in base.items():
+            out[str(k)[:40]] = v
+    for key, val in data.items():
+        m = re.match(r'^v3\[([A-Za-z0-9_]{1,40})\]$', str(key))
+        if not m:
+            continue
+        if isinstance(val, list):
+            val = val[0] if val else ''
+        out[m.group(1)] = val
+    clean = {}
+    for k, v in out.items():
+        if isinstance(v, str):
+            clean[k] = db.sanitize_text(v, max_len=4000 if k == 'message' else 200, allow_newlines=(k == 'message'))
+        elif isinstance(v, (int, float, bool)) or v is None:
+            clean[k] = v
+        elif isinstance(v, (list, dict)):
+            clean[k] = v
+    return clean
+
+
 def is_protected_system_file(path_str):
     raw_path = str(path_str or '')
     unquoted = urllib.parse.unquote(raw_path).split('?')[0].replace('\\', '/')
@@ -2255,7 +2282,8 @@ class DearGiftHandler(http.server.SimpleHTTPRequestHandler):
             data = self.read_request_data(max_bytes=26 * 1024 * 1024)
             settings = get_settings()
 
-            recipient_name = data.get('recipient_name') or data.get('v3_recipient_name') or "Người thương"
+            v3_fields = collect_v3_fields(data)
+            recipient_name = v3_fields.get('recipient') or data.get('recipient_name') or data.get('v3_recipient_name') or "Người thương"
             if isinstance(recipient_name, list): recipient_name = recipient_name[0]
             recipient_name = db.sanitize_text(str(recipient_name or "Người thương"), max_len=80) or "Người thương"
 
@@ -2269,15 +2297,15 @@ class DearGiftHandler(http.server.SimpleHTTPRequestHandler):
             try: birthday_month = max(1, min(12, int(birthday_month)))
             except Exception: birthday_month = 11
 
-            letter_title = data.get('letter_title') or "Gửi người thương!"
+            letter_title = v3_fields.get('title') or data.get('letter_title') or "Gửi người thương!"
             if isinstance(letter_title, list): letter_title = letter_title[0]
             letter_title = db.sanitize_text(str(letter_title or "Gửi người thương!"), max_len=120) or "Gửi người thương!"
 
-            letter_content = data.get('letter_content') or data.get('val_letter_content') or "Chúc bạn luôn hạnh phúc và rạng rỡ mỗi ngày! ❤️"
+            letter_content = v3_fields.get('message') or data.get('letter_content') or data.get('val_letter_content') or "Chúc bạn luôn hạnh phúc và rạng rỡ mỗi ngày! ❤️"
             if isinstance(letter_content, list): letter_content = letter_content[0]
             letter_content = db.sanitize_text(str(letter_content or ""), max_len=4000, allow_newlines=True)
 
-            letter_signature = data.get('letter_signature') or "Nguyễn Văn Phong"
+            letter_signature = v3_fields.get('sender') or data.get('letter_signature') or "Nguyễn Văn Phong"
             if isinstance(letter_signature, list): letter_signature = letter_signature[0]
             letter_signature = db.sanitize_text(str(letter_signature or ""), max_len=80)
 
@@ -2357,7 +2385,7 @@ class DearGiftHandler(http.server.SimpleHTTPRequestHandler):
                 "sender_name": sender_name,
                 "birthday_day": birthday_day,
                 "birthday_month": birthday_month,
-                "v3": data.get("v3", {}) if isinstance(data.get("v3"), dict) else {},
+                "v3": v3_fields,
                 "pin": data.get("v3_pin") or (data.get("v3", {}).get("pin") if isinstance(data.get("v3"), dict) else None) or data.get("pin", ""),
                 "unlock_date": data.get("v3_unlock_date") or (data.get("v3", {}).get("unlock_date") if isinstance(data.get("v3"), dict) else None) or "",
                 "wishes_list": data.get("v3_wishes") or (data.get("v3", {}).get("wishes") if isinstance(data.get("v3"), dict) else None) or "",
@@ -4069,6 +4097,19 @@ setInterval(pollStatus, 2500);
             f'<div class="gift-preview-flag" style="background:linear-gradient(135deg,#e8589a,#9b5cf6); box-shadow:0 4px 14px rgba(232,88,154,0.4);">DÀNH TẶNG {html.escape(str(rec_name).upper())} ❤️</div>'
         )
 
+        # Settings override for app-style templates (e.g. Trung Thu Đèn Ông Sao reads window.__GIFTTO_APP.settings)
+        v3g = gift.get('v3') if isinstance(gift.get('v3'), dict) else {}
+        settings_override = {
+            'receiverName': v3g.get('recipient') or rec_name,
+            'senderName': v3g.get('sender') or gift.get('sender_name') or let_sig,
+            'letterMessage': v3g.get('message') or let_content,
+            'frameId': v3g.get('frame'),
+            'paletteId': v3g.get('palette'),
+            'images': list(photos[:8]) if photos else None,
+        }
+        settings_override = {k: v for k, v in settings_override.items() if v}
+        settings_override_json = json.dumps(settings_override, ensure_ascii=False).replace('</', '<\\/')
+
         # Inject override script
         b_day = gift.get('birthday_day', 19)
         b_month = gift.get('birthday_month', 11)
@@ -4100,12 +4141,7 @@ setInterval(pollStatus, 2500);
                         }}
                     }}
                     if (window.__GIFTTO_APP.settings) {{
-                        var s = window.__GIFTTO_APP.settings;
-                        s.receiverName = {json.dumps(rec_name, ensure_ascii=False)};
-                        s.senderName = {json.dumps(let_sig, ensure_ascii=False)};
-                        if ({json.dumps(bool(let_content))}) {{
-                            s.letterMessage = {json.dumps(let_content, ensure_ascii=False)};
-                        }}
+                        Object.assign(window.__GIFTTO_APP.settings, {settings_override_json});
                     }}
                     if (window.__GIFTTO_APP.cake) {{
                         var cake = window.__GIFTTO_APP.cake;
