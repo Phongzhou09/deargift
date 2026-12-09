@@ -2282,11 +2282,18 @@ class DearGiftHandler(http.server.SimpleHTTPRequestHandler):
             data = self.read_request_data(max_bytes=26 * 1024 * 1024)
             settings = get_settings()
 
+            template_id = str(query.get('id', [data.get('template_id', '69')])[0]).strip()[:20]
+            template_slug = data.get('template_slug', 'mon-qua-nho-2010')
+            if isinstance(template_slug, list): template_slug = template_slug[0]
+            template_slug = re.sub(r'[^a-zA-Z0-9_-]', '', str(template_slug or 'mon-qua-nho-2010'))[:64]
+            is_tpl69 = (template_id == '69' or template_slug == 'mon-qua-nho-2010')
+
             v3_fields = collect_v3_fields(data)
             recipient_name = (
                 v3_fields.get('recipient')
-                or v3_fields.get('recipient_name')
+                or (v3_fields.get('recipient_name') if is_tpl69 else None)
                 or data.get('recipient_name')
+                or v3_fields.get('recipient_name')
                 or data.get('v3_recipient_name')
                 or "Người thương"
             )
@@ -2305,9 +2312,10 @@ class DearGiftHandler(http.server.SimpleHTTPRequestHandler):
 
             letter_title = (
                 v3_fields.get('title')
-                or v3_fields.get('letter_title')
+                or (v3_fields.get('letter_title') if is_tpl69 else None)
                 or data.get('letter_title')
                 or data.get('popup_title')
+                or (v3_fields.get('letter_title') if not is_tpl69 else None)
                 or "Gửi người thương!"
             )
             if isinstance(letter_title, list): letter_title = letter_title[0]
@@ -2315,11 +2323,12 @@ class DearGiftHandler(http.server.SimpleHTTPRequestHandler):
 
             letter_content = (
                 v3_fields.get('message')
-                or v3_fields.get('letter_content')
+                or (v3_fields.get('letter_content') if is_tpl69 else None)
                 or data.get('message')
                 or data.get('letter_content')
                 or data.get('val_letter_content')
                 or data.get('popup_message')
+                or v3_fields.get('letter_content')
                 or "Chúc bạn luôn hạnh phúc và rạng rỡ mỗi ngày! ❤️"
             )
             if isinstance(letter_content, list): letter_content = letter_content[0]
@@ -2327,18 +2336,14 @@ class DearGiftHandler(http.server.SimpleHTTPRequestHandler):
 
             letter_signature = (
                 v3_fields.get('sender')
-                or v3_fields.get('letter_signature')
+                or (v3_fields.get('letter_signature') if is_tpl69 else None)
                 or data.get('sender_name')
                 or data.get('letter_signature')
+                or v3_fields.get('letter_signature')
                 or "Nguyễn Văn Phong"
             )
             if isinstance(letter_signature, list): letter_signature = letter_signature[0]
             letter_signature = db.sanitize_text(str(letter_signature or ""), max_len=80)
-
-            template_id = str(query.get('id', [data.get('template_id', '69')])[0]).strip()[:20]
-            template_slug = data.get('template_slug', 'mon-qua-nho-2010')
-            if isinstance(template_slug, list): template_slug = template_slug[0]
-            template_slug = re.sub(r'[^a-zA-Z0-9_-]', '', str(template_slug or 'mon-qua-nho-2010'))[:64]
 
             passcode = db.sanitize_text(str(data.get('password_value', data.get('passcode', ''))).strip(), max_len=32)
             music = data.get('music_url') or data.get('music') or './assets/music/givemeyourforever.mp3'
