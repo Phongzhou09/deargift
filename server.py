@@ -2283,7 +2283,13 @@ class DearGiftHandler(http.server.SimpleHTTPRequestHandler):
             settings = get_settings()
 
             v3_fields = collect_v3_fields(data)
-            recipient_name = v3_fields.get('recipient') or data.get('recipient_name') or data.get('v3_recipient_name') or "Người thương"
+            recipient_name = (
+                v3_fields.get('recipient')
+                or v3_fields.get('recipient_name')
+                or data.get('recipient_name')
+                or data.get('v3_recipient_name')
+                or "Người thương"
+            )
             if isinstance(recipient_name, list): recipient_name = recipient_name[0]
             recipient_name = db.sanitize_text(str(recipient_name or "Người thương"), max_len=80) or "Người thương"
 
@@ -2297,15 +2303,35 @@ class DearGiftHandler(http.server.SimpleHTTPRequestHandler):
             try: birthday_month = max(1, min(12, int(birthday_month)))
             except Exception: birthday_month = 11
 
-            letter_title = v3_fields.get('title') or data.get('letter_title') or "Gửi người thương!"
+            letter_title = (
+                v3_fields.get('title')
+                or v3_fields.get('letter_title')
+                or data.get('letter_title')
+                or data.get('popup_title')
+                or "Gửi người thương!"
+            )
             if isinstance(letter_title, list): letter_title = letter_title[0]
             letter_title = db.sanitize_text(str(letter_title or "Gửi người thương!"), max_len=120) or "Gửi người thương!"
 
-            letter_content = v3_fields.get('message') or data.get('letter_content') or data.get('val_letter_content') or "Chúc bạn luôn hạnh phúc và rạng rỡ mỗi ngày! ❤️"
+            letter_content = (
+                v3_fields.get('message')
+                or v3_fields.get('letter_content')
+                or data.get('message')
+                or data.get('letter_content')
+                or data.get('val_letter_content')
+                or data.get('popup_message')
+                or "Chúc bạn luôn hạnh phúc và rạng rỡ mỗi ngày! ❤️"
+            )
             if isinstance(letter_content, list): letter_content = letter_content[0]
             letter_content = db.sanitize_text(str(letter_content or ""), max_len=4000, allow_newlines=True)
 
-            letter_signature = v3_fields.get('sender') or data.get('letter_signature') or "Nguyễn Văn Phong"
+            letter_signature = (
+                v3_fields.get('sender')
+                or v3_fields.get('letter_signature')
+                or data.get('sender_name')
+                or data.get('letter_signature')
+                or "Nguyễn Văn Phong"
+            )
             if isinstance(letter_signature, list): letter_signature = letter_signature[0]
             letter_signature = db.sanitize_text(str(letter_signature or ""), max_len=80)
 
@@ -4157,12 +4183,57 @@ setInterval(pollStatus, 2500);
                         }}
                     }}
                 }}
+                if (window.NY_CONFIG) {{
+                    window.NY_PREVIEW = false;
+                    window.NY_CONFIG.recipient = {json.dumps(rec_name, ensure_ascii=False)};
+                    var nyLines = String({json.dumps(let_content, ensure_ascii=False)} || '').split(/\\r\\n|\\r|\\n/).map(function(s) {{ return s.trim(); }}).filter(Boolean).slice(0, 20);
+                    if (nyLines.length) window.NY_CONFIG.messages = nyLines;
+                    if ({json.dumps(bool(let_title and let_title != 'Gửi người thương!'))}) {{
+                        window.NY_CONFIG.title = {json.dumps(let_title, ensure_ascii=False)};
+                    }}
+                    if ({json.dumps(bool(music))}) window.NY_CONFIG.music = {json.dumps(music, ensure_ascii=False)};
+                    document.addEventListener('DOMContentLoaded', function() {{
+                        var toEl = document.querySelector('.fw-start__to');
+                        if (toEl && window.NY_CONFIG.recipient) {{
+                            var st = toEl.querySelector('strong');
+                            if (st) st.textContent = window.NY_CONFIG.recipient;
+                            toEl.hidden = false;
+                        }}
+                        var au = document.getElementById('fw-audio');
+                        if (au && window.NY_CONFIG.music) au.src = window.NY_CONFIG.music;
+                    }});
+                }}
+                if (window.giftChristmasData) {{
+                    window.giftChristmasData.recipientName = {json.dumps(rec_name, ensure_ascii=False)};
+                    if (window.giftChristmasData.letter) {{
+                        window.giftChristmasData.letter.greeting = 'Gửi ' + {json.dumps(rec_name, ensure_ascii=False)} + ' thân mến,';
+                        if ({json.dumps(bool(let_content))}) window.giftChristmasData.letter.content = {json.dumps(let_content, ensure_ascii=False)};
+                        window.giftChristmasData.letter.signature = {json.dumps(let_sig, ensure_ascii=False)};
+                    }}
+                    if ({json.dumps(bool(photos))}) {{
+                        window.giftChristmasData.photos = {json.dumps(photos, ensure_ascii=False)};
+                        if (window.giftChristmasData.vipGift) window.giftChristmasData.vipGift.images = {json.dumps(photos, ensure_ascii=False)};
+                    }}
+                    if ({json.dumps(bool(music))}) window.giftChristmasData.musicFile = {json.dumps(music, ensure_ascii=False)};
+                }}
+                if (window.GIFT_CONFIG) {{
+                    window.GIFT_CONFIG.recipient = {json.dumps(rec_name, ensure_ascii=False)};
+                    window.GIFT_CONFIG.sender = {json.dumps(let_sig, ensure_ascii=False)};
+                    if ({json.dumps(bool(let_title and let_title != 'Gửi người thương!'))}) window.GIFT_CONFIG.popupTitle = {json.dumps(let_title, ensure_ascii=False)};
+                    if (window.GIFT_CONFIG.letter && {json.dumps(bool(let_content))}) window.GIFT_CONFIG.letter.text = {json.dumps(let_content, ensure_ascii=False)};
+                    if ({json.dumps(bool(photos))}) {{
+                        window.GIFT_CONFIG.flyingImages = {json.dumps(photos, ensure_ascii=False)};
+                        window.GIFT_CONFIG.couplePhoto = {first_photo_json};
+                    }}
+                }}
             }} catch(e) {{}}
         }})();
         </script>
         """
         if '<iframe class="gift-app-frame"' in content:
             content = content.replace('<iframe class="gift-app-frame"', f'{override_js}<iframe class="gift-app-frame"', 1)
+        elif '</head>' in content:
+            content = content.replace('</head>', f'{override_js}</head>', 1)
         else:
             content = content.replace('</body>', f'{override_js}</body>')
 
