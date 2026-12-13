@@ -1804,6 +1804,22 @@ class DearGiftHandler(http.server.SimpleHTTPRequestHandler):
         } - {'', 'guest'}
         return bool(user_keys & gift_keys)
 
+    def _format_vnd_price(self, amount: int) -> str:
+        try:
+            amt = max(0, int(amount))
+        except (ValueError, TypeError):
+            amt = 0
+        if amt <= 0:
+            return 'Miễn phí'
+        return f"{amt:,}đ".replace(',', '.')
+
+    def _get_live_template_entry(self, tpl_id: str):
+        tid_s = str(tpl_id or '').strip()
+        for t in get_templates():
+            if str(t.get('id', '')).strip() == tid_s:
+                return t
+        return None
+
     def _parse_template_catalog_price(self, template_id: str, settings: dict) -> int:
         tid_s = str(template_id or '').strip()
         for t in get_templates():
@@ -2596,6 +2612,41 @@ class DearGiftHandler(http.server.SimpleHTTPRequestHandler):
             self.send_json_response({"status": "success", "message": "Đã xóa mẫu quà!"})
             return
 
+        # 13b. API: Admin Update Template (price/title/category/desc)
+        if path == '/api/admin/templates/update':
+            if not verify_admin_request(self):
+                self.send_json_response({"status": "error", "message": "Yêu cầu quyền quản trị viên cao cấp!"}, status=403)
+                return
+            data = self.read_request_data(max_bytes=65536)
+            tpl_id = str(data.get('id') or '').strip()
+            if not tpl_id:
+                self.send_json_response({"status": "error", "message": "Thiếu ID mẫu quà!"}, status=400)
+                return
+            templates = get_templates()
+            updated = None
+            for t in templates:
+                if str(t.get('id', '')).strip() == tpl_id:
+                    if 'price' in data and data['price'] is not None:
+                        p_raw = str(data['price']).strip()
+                        if p_raw.isdigit():
+                            t['price'] = self._format_vnd_price(int(p_raw))
+                        else:
+                            t['price'] = db.sanitize_text(p_raw, max_len=32) or 'Miễn phí'
+                    if 'title' in data and isinstance(data['title'], str) and data['title'].strip():
+                        t['title'] = db.sanitize_text(data['title'], max_len=120)
+                    if 'category' in data and isinstance(data['category'], str):
+                        t['category'] = db.sanitize_text(data['category'], max_len=60)
+                    if 'desc' in data and isinstance(data['desc'], str):
+                        t['desc'] = db.sanitize_text(data['desc'], max_len=500)
+                    updated = t
+                    break
+            if not updated:
+                self.send_json_response({"status": "error", "message": "Không tìm thấy mẫu quà!"}, status=404)
+                return
+            save_templates(templates)
+            self.send_json_response({"status": "success", "template": updated, "message": "Đã cập nhật mẫu quà & đồng bộ sang trang khách!"})
+            return
+
         # 14. API: Admin Update Settings
         if path == '/api/admin/settings':
             if not verify_admin_request(self):
@@ -2626,8 +2677,24 @@ class DearGiftHandler(http.server.SimpleHTTPRequestHandler):
                 settings['pay2s_partner_code'] = db.sanitize_text(data['pay2s_partner_code'], max_len=64)
             if 'pay2s_enabled' in data:
                 settings['pay2s_enabled'] = bool(data['pay2s_enabled'])
+
+            apply_mode = str(data.get('apply_price_mode') or '').strip().lower()
+            updated_tpls = 0
+            if apply_mode in ('paid', 'all') and 'price_amount' in data:
+                new_price_label = self._format_vnd_price(settings.get('price_amount', 0))
+                templates = get_templates()
+                for t in templates:
+                    cur_p = str(t.get('price', '') or '').strip().lower()
+                    is_free = cur_p in ('miễn phí', 'free', '0', '0đ', '')
+                    if apply_mode == 'all' or (apply_mode == 'paid' and not is_free):
+                        t['price'] = new_price_label
+                        updated_tpls += 1
+                if updated_tpls > 0:
+                    save_templates(templates)
+
             save_settings(settings)
-            self.send_json_response({"status": "success", "message": "Đã cập nhật cấu hình thanh toán & Pay2S thành công!"})
+            msg = "Đã cập nhật cấu hình thanh toán & đồng bộ sang trang khách!" if updated_tpls == 0 else f"Đã lưu cấu hình và đồng bộ mức giá mới cho {updated_tpls} mẫu trên trang khách!"
+            self.send_json_response({"status": "success", "updated_templates": updated_tpls, "message": msg})
             return
 
         # 14b. API: Admin Test Pay2S Webhook
@@ -4433,6 +4500,46 @@ setInterval(pollStatus, 2500);
         if not os.path.exists(file_path):
             self.send_error(404, f"{filename} not found")
             return
+        if filename == 'templates.php':
+            try:
+                with open(file_path, 'r', encoding='utf-8', errors='ignore') as f:
+                    html_str = f.read()
+                tpl_list = get_templates()
+                settings = get_settings()
+                tpl_map = {str(t.get('id', '')).strip(): {'price': t.get('price', 'Miễn phí'), 'title': t.get('title', '')} for t in tpl_list if t.get('id') is not None}
+                pub_settings = {
+                    'price_amount': settings.get('price_amount', 20000),
+                    'bank_code': settings.get('bank_code', ''),
+                    'bank_name': settings.get('bank_name', ''),
+                    'account_number': settings.get('account_number', ''),
+                    'account_name': settings.get('account_name', ''),
+                }
+                sync_js = f"""<script>
+window.DG_LIVE_SETTINGS = {json.dumps(pub_settings, ensure_ascii=False)};
+window.DG_LIVE_TEMPLATES = {json.dumps(tpl_map, ensure_ascii=False)};
+(function() {{
+  try {{
+    var map = window.DG_LIVE_TEMPLATES || {{}};
+    document.querySelectorAll('.tm-card[data-template-id]').forEach(function(card) {{
+      var id = String(card.getAttribute('data-template-id') || '').trim();
+      var info = map[id];
+      if (!info) return;
+      var pEl = card.querySelector('.tm-card__price');
+      if (pEl && info.price) pEl.textContent = info.price;
+      var h3 = card.querySelector('h3');
+      if (h3 && info.title) h3.textContent = info.title;
+    }});
+  }} catch(e) {{}}
+}})();
+</script>"""
+                if '</body>' in html_str:
+                    html_str = html_str.replace('</body>', sync_js + '</body>', 1)
+                else:
+                    html_str += sync_js
+                self.send_bytes_response(html_str, allow_etag=False, cookie=cookie)
+                return
+            except Exception:
+                pass
         try:
             accepts_gzip = 'gzip' in (self.headers.get('Accept-Encoding') or '').lower()
             raw_data, gz_data, etag, mtime = _get_cached_static_file(file_path, allow_gzip=accepts_gzip)
@@ -4575,9 +4682,28 @@ setInterval(pollStatus, 2500);
 
         tpl_id = query.get('id', ['69'])[0].strip()
         cfg = BUILDER_CONFIGS.get(str(tpl_id), {})
-        title = cfg.get('title', 'Tạo Món Quà Trực Tuyến')
-        price = cfg.get('price', 'Miễn phí')
+        live_tpl = self._get_live_template_entry(tpl_id)
+        settings = get_settings()
+        title = (live_tpl.get('title') if live_tpl and live_tpl.get('title') else None) or cfg.get('title', 'Tạo Món Quà Trực Tuyến')
+        if live_tpl and live_tpl.get('price') is not None:
+            price = str(live_tpl.get('price')).strip() or 'Miễn phí'
+        else:
+            price = cfg.get('price', self._format_vnd_price(settings.get('price_amount', 0)))
         tabs = cfg.get('tabs', [])
+
+        tpl_map = {str(t.get('id', '')).strip(): {'price': t.get('price', 'Miễn phí'), 'title': t.get('title', '')} for t in get_templates() if t.get('id') is not None}
+        if str(tpl_id) not in tpl_map:
+            tpl_map[str(tpl_id)] = {'price': price, 'title': title}
+        pub_settings = {
+            'price_amount': settings.get('price_amount', 20000),
+            'bank_code': settings.get('bank_code', ''),
+            'bank_name': settings.get('bank_name', ''),
+            'account_number': settings.get('account_number', ''),
+            'account_name': settings.get('account_name', ''),
+        }
+        builder_sync_js = f"<script>window.DG_TEMPLATES = {json.dumps(tpl_map, ensure_ascii=False)}; window.DG_SETTINGS = {json.dumps(pub_settings, ensure_ascii=False)};</script>"
+        if '</head>' in content:
+            content = content.replace('</head>', builder_sync_js + '</head>', 1)
 
         # Title & Header
         content = re.sub(r'<h1 id="gb-studio-title">.*?</h1>', f'<h1 id="gb-studio-title">{title}</h1>', content)

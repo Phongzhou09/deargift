@@ -392,6 +392,15 @@
               <input type="number" id="setPriceAmount" class="form-input" placeholder="20000" min="0" step="1000" required>
             </div>
 
+            <div class="form-group">
+              <label class="form-label">Đồng bộ mức giá này sang trang khách</label>
+              <select id="setApplyPriceMode" class="form-input">
+                <option value="paid" selected>Đồng bộ cho tất cả mẫu trả phí</option>
+                <option value="all">Đồng bộ cho tất cả 100% mẫu (kể cả mẫu đang miễn phí)</option>
+                <option value="none">Chỉ lưu giá mặc định, giữ nguyên giá từng mẫu</option>
+              </select>
+            </div>
+
             <button type="submit" class="btn-primary" style="border-radius: 12px; padding: 12px 24px;">
               <i data-lucide="save" style="width: 16px; height: 16px;"></i>
               <span>Lưu Thông Tin Thanh Toán</span>
@@ -871,6 +880,9 @@
               <a href="${escHtml(getSafeDemoUrl(tpl))}" target="_blank" class="btn-sm-action">
                 <i data-lucide="eye" style="width: 13px; height: 13px;"></i> Xem thử
               </a>
+              <button onclick="handleEditTemplatePrice('${tidEsc}', '${escHtml(tpl.price || '20.000đ')}')" class="btn-sm-action" style="color:#0284c7; border-color:#bae6fd; background:#f0f9ff;">
+                <i data-lucide="pencil" style="width: 13px; height: 13px;"></i> Sửa giá
+              </button>
               <button onclick="handleDeleteTemplate('${tidEsc}')" class="btn-sm-action btn-sm-del">
                 <i data-lucide="trash-2" style="width: 13px; height: 13px;"></i> Xóa
               </button>
@@ -1001,18 +1013,46 @@
     }
 
     // Save Bank Settings
+    async function handleEditTemplatePrice(id, currentPrice) {
+      const nextVal = prompt('Nhập giá mới cho mẫu #' + id + ' (nhập 0 để Miễn phí, hoặc số tiền VNĐ ví dụ 30000):', String(currentPrice || '').replace(/[^0-9]/g, '') || '0');
+      if (nextVal === null) return;
+      try {
+        const res = await fetch(API_BASE + '/api/admin/templates/update', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'Authorization': 'Bearer ' + getAdminToken()
+          },
+          body: JSON.stringify({ id: id, price: nextVal.trim() })
+        });
+        const data = await res.json();
+        if (data.status === 'success') {
+          alert(data.message || 'Đã cập nhật giá mẫu!');
+          loadAdminData();
+        } else {
+          alert('Lỗi: ' + (data.message || 'Không thể cập nhật'));
+        }
+      } catch (err) {
+        alert('Lỗi kết nối khi cập nhật giá mẫu.');
+      }
+    }
+
     async function handleSaveSettings(e) {
       e.preventDefault();
       const bankCode = document.getElementById('setBankCode').value;
       const accNum = document.getElementById('setAccountNumber').value.trim();
       const accName = document.getElementById('setAccountName').value.trim();
-      const price = parseInt(document.getElementById('setPriceAmount').value) || 20000;
+      const rawPrice = parseInt(document.getElementById('setPriceAmount').value, 10);
+      const price = isNaN(rawPrice) ? 20000 : Math.max(0, rawPrice);
+      const applyModeEl = document.getElementById('setApplyPriceMode');
+      const applyPriceMode = applyModeEl ? applyModeEl.value : 'paid';
 
       const updated = {
         bank_code: bankCode,
         account_number: accNum,
         account_name: accName,
-        price_amount: price
+        price_amount: price,
+        apply_price_mode: applyPriceMode
       };
 
       try {
