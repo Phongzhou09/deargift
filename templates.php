@@ -2155,7 +2155,7 @@ document.addEventListener('keydown', function (event) {
 </div>
 </footer>
 <link href="css/demo-preview.css?v=1790426720" rel="stylesheet"/>
-<script defer="" src="js/demo-preview.js?v=1790353450"></script>
+<script defer="" src="js/demo-preview.js?v=1797212000"></script>
 <script>
     // Initialize Lucide icons
     lucide.createIcons();

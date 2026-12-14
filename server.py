@@ -1634,6 +1634,9 @@ class DearGiftHandler(http.server.SimpleHTTPRequestHandler):
             self.headers.get('Secure-Token', ''),
             self.headers.get('X-Secrete-Key', ''),
             self.headers.get('X-Pay2S-Token', ''),
+            self.headers.get('X-Pay2S-Webhook-Token', ''),
+            self.headers.get('X-Webhook-Token', ''),
+            self.headers.get('Webhook-Token', ''),
             self.headers.get('X-API-Key', ''),
         ]
         auth_h = self.headers.get('Authorization', '').strip()
@@ -1671,12 +1674,30 @@ class DearGiftHandler(http.server.SimpleHTTPRequestHandler):
 
         return False
 
+    def _is_pay2s_test_payload(self, data) -> bool:
+        if isinstance(data, dict):
+            if data.get('test') is True or str(data.get('test') or '').strip().lower() == 'true':
+                return True
+            for tx in (data.get('transactions') or []):
+                if isinstance(tx, dict):
+                    if tx.get('test') is True or str(tx.get('test') or '').strip().lower() == 'true':
+                        return True
+                    cid = str(tx.get('id') or '').upper()
+                    cmsg = str(tx.get('content') or tx.get('description') or '').upper()
+                    if cid.startswith('PAY2S_TEST_') or cmsg.startswith('PAY2S_TEST_'):
+                        return True
+        return False
+
     def _process_bank_webhook_payload(self, data) -> list:
+        if self._is_pay2s_test_payload(data):
+            return []
         matched_codes = []
         if isinstance(data, dict) and isinstance(data.get('transactions'), list):
             # Pay2S Webhook format: {"transactions": [{"id": ..., "gateway": ..., "content": ..., "transferType": "IN", "transferAmount": 50000}]}
             for tx in data.get('transactions', []):
                 if not isinstance(tx, dict):
+                    continue
+                if tx.get('test') is True or str(tx.get('test') or '').strip().lower() == 'true':
                     continue
                 t_type = str(tx.get('transferType') or tx.get('type') or 'IN').strip().upper()
                 if t_type == 'OUT':
@@ -1909,10 +1930,21 @@ class DearGiftHandler(http.server.SimpleHTTPRequestHandler):
                 return
             raw_body = self.rfile.read(content_len) if content_len > 0 else b''
             if not self._verify_webhook_request(raw_body=raw_body, query=query):
+                settings = get_settings()
+                has_tok = bool(
+                    (settings.get('pay2s_webhook_token') or '').strip()
+                    or (os.environ.get('PAY2S_WEBHOOK_TOKEN') or '').strip()
+                )
+                err_msg = (
+                    "Sai Webhook Token Pay2S. Hãy kiểm tra lại Token trong Admin (/admin.html?key=...) khớp với Token trên my.pay2s.vn."
+                    if has_tok else
+                    "Chưa cấu hình Pay2S Webhook Token trên website! Vui lòng copy Token từ my.pay2s.vn dán vào Admin (/admin.html -> Cấu Hình VietQR -> Pay2S Webhook Token)."
+                )
                 self.send_json_response({
                     "error": 403,
                     "success": False,
-                    "message": "Forbidden: invalid webhook token"
+                    "configured": has_tok,
+                    "message": err_msg
                 }, status=403)
                 return
 
@@ -1929,12 +1961,12 @@ class DearGiftHandler(http.server.SimpleHTTPRequestHandler):
                     parsed_form = urllib.parse.parse_qs(body_str, keep_blank_values=True)
                     data = {k: v[0] if len(v) == 1 else v for k, v in parsed_form.items()}
 
-            if isinstance(data, dict) and data.get('test') is True:
+            if self._is_pay2s_test_payload(data):
                 self.send_json_response({
                     "error": 0,
                     "success": True,
                     "test": True,
-                    "message": "Pay2S test webhook received successfully",
+                    "message": "Pay2S test webhook verified successfully (no payment recorded)",
                     "matched": []
                 })
                 return
