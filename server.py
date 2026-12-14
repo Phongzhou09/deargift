@@ -899,7 +899,7 @@ class DearGiftHandler(http.server.SimpleHTTPRequestHandler):
             elif any(p_clean.endswith(ext) for ext in ('.png', '.jpg', '.jpeg', '.webp', '.avif', '.gif', '.svg', '.ico', '.woff', '.woff2', '.ttf', '.otf', '.mp3', '.m4a', '.mp4', '.webm', '.wav', '.ogg')):
                 self.send_header('Cache-Control', 'public, max-age=2592000, immutable')
             elif any(p_clean.endswith(ext) for ext in ('.css', '.js')):
-                self.send_header('Cache-Control', 'public, max-age=604800, stale-while-revalidate=86400')
+                self.send_header('Cache-Control', 'public, max-age=0, must-revalidate')
             elif p_clean.endswith('.txt'):
                 self.send_header('Cache-Control', 'public, max-age=86400')
             elif any(p_clean.endswith(ext) for ext in ('.html', '.php', '.json', '.webmanifest')) or p_clean in ('', '/'):
