@@ -1688,7 +1688,7 @@ class DearGiftHandler(http.server.SimpleHTTPRequestHandler):
         try:
             present_hdrs = [k for k in self.headers.keys() if any(w in k.lower() for w in ('auth', 'token', 'secret', 'pay2s', 'key', 'sig'))]
             cand_lens = [len(str(c).strip()) for c in candidates if str(c or '').strip()]
-            print(f"[WEBHOOK 403] hdrs={present_hdrs} cand_lens={cand_lens} sig={bool(sig_hdr)}", file=sys.stderr, flush=True)
+            print(f"[WEBHOOK 403] hdrs={present_hdrs} cand_lens={cand_lens} sig={bool(sig_hdr)}", flush=True)
         except Exception:
             pass
         return False
