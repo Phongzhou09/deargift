@@ -55,12 +55,6 @@ ALLOWED_UPLOAD_EXTS = ALLOWED_IMAGE_EXTS | ALLOWED_AUDIO_EXTS | ALLOWED_VIDEO_EX
 def _validate_uploaded_bytes(ext: str, raw: bytes) -> bool:
     """Basic file-signature check preventing disguised scripts/HTML uploads."""
     if not raw:
-        try:
-            present_hdrs = [k for k in self.headers.keys() if any(w in k.lower() for w in ('auth', 'token', 'secret', 'pay2s', 'key', 'sig'))]
-            cand_lens = [len(str(c).strip()) for c in candidates if str(c or '').strip()]
-            print(f"[WEBHOOK 403] hdrs={present_hdrs} cand_lens={cand_lens} sig={bool(sig_hdr)}", file=sys.stderr, flush=True)
-        except Exception:
-            pass
         return False
     ext = ext.lower()
     if ext in ('.jpg', '.jpeg'):
@@ -143,32 +137,14 @@ class _AuthRateLimiter:
         with self._lock:
             rec = self._records.get(key)
             if not rec:
-                try:
-            present_hdrs = [k for k in self.headers.keys() if any(w in k.lower() for w in ('auth', 'token', 'secret', 'pay2s', 'key', 'sig'))]
-            cand_lens = [len(str(c).strip()) for c in candidates if str(c or '').strip()]
-            print(f"[WEBHOOK 403] hdrs={present_hdrs} cand_lens={cand_lens} sig={bool(sig_hdr)}", file=sys.stderr, flush=True)
-        except Exception:
-            pass
-        return False, 0
+                return False, 0
             count, reset_ts = rec
             if now >= reset_ts:
                 self._records.pop(key, None)
-                try:
-            present_hdrs = [k for k in self.headers.keys() if any(w in k.lower() for w in ('auth', 'token', 'secret', 'pay2s', 'key', 'sig'))]
-            cand_lens = [len(str(c).strip()) for c in candidates if str(c or '').strip()]
-            print(f"[WEBHOOK 403] hdrs={present_hdrs} cand_lens={cand_lens} sig={bool(sig_hdr)}", file=sys.stderr, flush=True)
-        except Exception:
-            pass
-        return False, 0
+                return False, 0
             if count >= self.max_attempts:
                 return True, max(1, int(reset_ts - now))
-            try:
-            present_hdrs = [k for k in self.headers.keys() if any(w in k.lower() for w in ('auth', 'token', 'secret', 'pay2s', 'key', 'sig'))]
-            cand_lens = [len(str(c).strip()) for c in candidates if str(c or '').strip()]
-            print(f"[WEBHOOK 403] hdrs={present_hdrs} cand_lens={cand_lens} sig={bool(sig_hdr)}", file=sys.stderr, flush=True)
-        except Exception:
-            pass
-        return False, 0
+            return False, 0
 
     def record(self, key: str):
         now = time.time()
@@ -202,24 +178,12 @@ class _AuthRateLimiter:
             rec = self._records.get(key)
             if not rec or now >= rec[1]:
                 self._records[key] = [1, now + self.window_seconds]
-                try:
-            present_hdrs = [k for k in self.headers.keys() if any(w in k.lower() for w in ('auth', 'token', 'secret', 'pay2s', 'key', 'sig'))]
-            cand_lens = [len(str(c).strip()) for c in candidates if str(c or '').strip()]
-            print(f"[WEBHOOK 403] hdrs={present_hdrs} cand_lens={cand_lens} sig={bool(sig_hdr)}", file=sys.stderr, flush=True)
-        except Exception:
-            pass
-        return False, max(0, self.max_attempts - 1), 0
+                return False, max(0, self.max_attempts - 1), 0
             if rec[0] >= self.max_attempts:
                 return True, 0, max(1, int(rec[1] - now))
             rec[0] += 1
             self._records[key] = rec
-            try:
-            present_hdrs = [k for k in self.headers.keys() if any(w in k.lower() for w in ('auth', 'token', 'secret', 'pay2s', 'key', 'sig'))]
-            cand_lens = [len(str(c).strip()) for c in candidates if str(c or '').strip()]
-            print(f"[WEBHOOK 403] hdrs={present_hdrs} cand_lens={cand_lens} sig={bool(sig_hdr)}", file=sys.stderr, flush=True)
-        except Exception:
-            pass
-        return False, max(0, self.max_attempts - rec[0]), 0
+            return False, max(0, self.max_attempts - rec[0]), 0
 
     def reset(self, key: str):
         with self._lock:
@@ -349,23 +313,11 @@ def sync_casso_transactions():
     global _last_casso_sync
     api_key = os.environ.get('CASSO_API_KEY', '').strip() or CASSO_API_KEY
     if not api_key:
-        try:
-            present_hdrs = [k for k in self.headers.keys() if any(w in k.lower() for w in ('auth', 'token', 'secret', 'pay2s', 'key', 'sig'))]
-            cand_lens = [len(str(c).strip()) for c in candidates if str(c or '').strip()]
-            print(f"[WEBHOOK 403] hdrs={present_hdrs} cand_lens={cand_lens} sig={bool(sig_hdr)}", file=sys.stderr, flush=True)
-        except Exception:
-            pass
         return False
     with _CASSO_LOCK:
         now = time.time()
         if now - _last_casso_sync < 3:
-            try:
-            present_hdrs = [k for k in self.headers.keys() if any(w in k.lower() for w in ('auth', 'token', 'secret', 'pay2s', 'key', 'sig'))]
-            cand_lens = [len(str(c).strip()) for c in candidates if str(c or '').strip()]
-            print(f"[WEBHOOK 403] hdrs={present_hdrs} cand_lens={cand_lens} sig={bool(sig_hdr)}", file=sys.stderr, flush=True)
-        except Exception:
-            pass
-        return False
+            return False
         _last_casso_sync = now
     try:
         req = urllib.request.Request(
@@ -389,12 +341,6 @@ def sync_casso_transactions():
                 matched = True
         return matched
     except Exception:
-        try:
-            present_hdrs = [k for k in self.headers.keys() if any(w in k.lower() for w in ('auth', 'token', 'secret', 'pay2s', 'key', 'sig'))]
-            cand_lens = [len(str(c).strip()) for c in candidates if str(c or '').strip()]
-            print(f"[WEBHOOK 403] hdrs={present_hdrs} cand_lens={cand_lens} sig={bool(sig_hdr)}", file=sys.stderr, flush=True)
-        except Exception:
-            pass
         return False
 
 BUILDER_CONFIGS = {}
@@ -470,12 +416,6 @@ def is_protected_system_file(path_str):
         return True
     # Allow public asset data (e.g. assets/data/*.json, templates/*.json)
     if clean.startswith('assets/'):
-        try:
-            present_hdrs = [k for k in self.headers.keys() if any(w in k.lower() for w in ('auth', 'token', 'secret', 'pay2s', 'key', 'sig'))]
-            cand_lens = [len(str(c).strip()) for c in candidates if str(c or '').strip()]
-            print(f"[WEBHOOK 403] hdrs={present_hdrs} cand_lens={cand_lens} sig={bool(sig_hdr)}", file=sys.stderr, flush=True)
-        except Exception:
-            pass
         return False
     fname = os.path.basename(clean)
     if fname in PROTECTED_SYSTEM_FILES:
@@ -489,12 +429,6 @@ def is_protected_system_file(path_str):
 def is_local_request(handler):
     forwarded = handler.headers.get('CF-Connecting-IP') or handler.headers.get('X-Forwarded-For') or handler.headers.get('X-Real-IP')
     if forwarded:
-        try:
-            present_hdrs = [k for k in self.headers.keys() if any(w in k.lower() for w in ('auth', 'token', 'secret', 'pay2s', 'key', 'sig'))]
-            cand_lens = [len(str(c).strip()) for c in candidates if str(c or '').strip()]
-            print(f"[WEBHOOK 403] hdrs={present_hdrs} cand_lens={cand_lens} sig={bool(sig_hdr)}", file=sys.stderr, flush=True)
-        except Exception:
-            pass
         return False
     client_ip = handler.client_address[0] if handler.client_address else ''
     if client_ip.startswith('::ffff:'):
@@ -904,22 +838,10 @@ class DearGiftHandler(http.server.SimpleHTTPRequestHandler):
 
     def _etag_matches(self, etag):
         if not etag:
-            try:
-            present_hdrs = [k for k in self.headers.keys() if any(w in k.lower() for w in ('auth', 'token', 'secret', 'pay2s', 'key', 'sig'))]
-            cand_lens = [len(str(c).strip()) for c in candidates if str(c or '').strip()]
-            print(f"[WEBHOOK 403] hdrs={present_hdrs} cand_lens={cand_lens} sig={bool(sig_hdr)}", file=sys.stderr, flush=True)
-        except Exception:
-            pass
-        return False
+            return False
         inm = (self.headers.get('If-None-Match') or '').strip()
         if not inm:
-            try:
-            present_hdrs = [k for k in self.headers.keys() if any(w in k.lower() for w in ('auth', 'token', 'secret', 'pay2s', 'key', 'sig'))]
-            cand_lens = [len(str(c).strip()) for c in candidates if str(c or '').strip()]
-            print(f"[WEBHOOK 403] hdrs={present_hdrs} cand_lens={cand_lens} sig={bool(sig_hdr)}", file=sys.stderr, flush=True)
-        except Exception:
-            pass
-        return False
+            return False
         if inm == '*':
             return True
         norm_target = etag[2:] if etag.startswith('W/') else etag
@@ -929,12 +851,6 @@ class DearGiftHandler(http.server.SimpleHTTPRequestHandler):
                 cand = cand[2:]
             if cand == norm_target:
                 return True
-        try:
-            present_hdrs = [k for k in self.headers.keys() if any(w in k.lower() for w in ('auth', 'token', 'secret', 'pay2s', 'key', 'sig'))]
-            cand_lens = [len(str(c).strip()) for c in candidates if str(c or '').strip()]
-            print(f"[WEBHOOK 403] hdrs={present_hdrs} cand_lens={cand_lens} sig={bool(sig_hdr)}", file=sys.stderr, flush=True)
-        except Exception:
-            pass
         return False
 
     def send_response(self, code, message=None):
@@ -1711,13 +1627,7 @@ class DearGiftHandler(http.server.SimpleHTTPRequestHandler):
             return True
         secrets_list = self._get_accepted_webhook_secrets()
         if not secrets_list:
-            try:
-            present_hdrs = [k for k in self.headers.keys() if any(w in k.lower() for w in ('auth', 'token', 'secret', 'pay2s', 'key', 'sig'))]
-            cand_lens = [len(str(c).strip()) for c in candidates if str(c or '').strip()]
-            print(f"[WEBHOOK 403] hdrs={present_hdrs} cand_lens={cand_lens} sig={bool(sig_hdr)}", file=sys.stderr, flush=True)
-        except Exception:
-            pass
-        return False
+            return False
 
         candidates = [
             self.headers.get('X-Webhook-Secret', ''),
@@ -1795,12 +1705,6 @@ class DearGiftHandler(http.server.SimpleHTTPRequestHandler):
                     cmsg = str(tx.get('content') or tx.get('description') or '').upper()
                     if cid.startswith('PAY2S_TEST_') or cmsg.startswith('PAY2S_TEST_'):
                         return True
-        try:
-            present_hdrs = [k for k in self.headers.keys() if any(w in k.lower() for w in ('auth', 'token', 'secret', 'pay2s', 'key', 'sig'))]
-            cand_lens = [len(str(c).strip()) for c in candidates if str(c or '').strip()]
-            print(f"[WEBHOOK 403] hdrs={present_hdrs} cand_lens={cand_lens} sig={bool(sig_hdr)}", file=sys.stderr, flush=True)
-        except Exception:
-            pass
         return False
 
     def _process_bank_webhook_payload(self, data) -> list:
@@ -1927,13 +1831,7 @@ class DearGiftHandler(http.server.SimpleHTTPRequestHandler):
         if verify_admin_request(self):
             return True
         if not user or not gift:
-            try:
-            present_hdrs = [k for k in self.headers.keys() if any(w in k.lower() for w in ('auth', 'token', 'secret', 'pay2s', 'key', 'sig'))]
-            cand_lens = [len(str(c).strip()) for c in candidates if str(c or '').strip()]
-            print(f"[WEBHOOK 403] hdrs={present_hdrs} cand_lens={cand_lens} sig={bool(sig_hdr)}", file=sys.stderr, flush=True)
-        except Exception:
-            pass
-        return False
+            return False
         user_keys = {
             str(user.get('id') or '').strip().lower(),
             str(user.get('username') or '').strip().lower(),
